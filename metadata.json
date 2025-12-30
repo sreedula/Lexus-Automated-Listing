@@ -1,0 +1,7 @@
+{
+  "name": "Johnson Lexus Feature Banner Automator",
+  "description": "An AI-powered tool for Johnson Lexus of Durham to automatically identify vehicle features from photos and generate consistent, branded sales banners.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
