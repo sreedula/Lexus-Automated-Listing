@@ -4,50 +4,68 @@ import { AnalysisResult } from "../types";
 import { MASTER_FEATURES } from "../constants";
 
 const getAIClient = () => {
-  return new GoogleGenAI({ apiKey: process.env.API_KEY || '' });
+  return new GoogleGenAI({ apiKey: process.env.API_KEY });
 };
 
-export const analyzeCarImage = async (
-  base64Image: string,
-  carModel: string
+export const analyzeSpecificCarPhoto = async (
+  carBase64: string,
+  monroneyData: { data: string; mimeType: string } | null,
+  carModel: string,
+  previouslyUsedFeatures: string[] = []
 ): Promise<AnalysisResult> => {
   const ai = getAIClient();
   
-  const featureListStr = MASTER_FEATURES.map(f => f.label).join(", ");
+  const masterList = MASTER_FEATURES.map(f => f.label).join(", ");
+  const excludedStr = previouslyUsedFeatures.length > 0 ? previouslyUsedFeatures.join(", ") : "None";
   
   const prompt = `
-    You are an expert vehicle appraiser for Johnson Lexus of Durham.
-    Analyze this photo of a ${carModel}.
-    
-    TASK:
-    Identify 2-3 features from this list that are either explicitly visible in the photo or are the most iconic/relevant for this ${carModel}:
-    [${featureListStr}]
+    You are an expert automotive merchandiser for Johnson Lexus of Durham.
+    Identify ONE or TWO high-impact sales features visible in this specific photo.
 
-    RULES:
-    1. If the photo shows a specific interior detail (e.g., screen, seats, steering wheel), prioritize the features visible there (e.g., NAV, CarPlay, Heated Seats).
-    2. If the photo is a general exterior shot, prioritize "Premium Wheels", "Power Sunroof", or "L-cert".
-    3. If the photo is VAGUE or generic, provide the top 3 selling points for a Lexus ${carModel} from the list (usually "L-cert", "NAV", "Unlimited mile warranty").
-    4. Only return features found in the provided list.
-    5. Always return exactly 2-3 features.
-    
-    Return the result in JSON format.
+    CRITICAL: REPETITION IS FORBIDDEN.
+    - DO NOT return any feature from this list: [${excludedStr}].
+    - Every image in the VDP set must highlight a NEW and UNIQUE selling point.
+    - If a feature like "Sunroof" is visible but already used, you MUST find a different feature (e.g., "CarPlay", "Blind Spot", or "L-cert").
+
+    STRICT VISUAL MAPPING (ONLY IF ON STICKER):
+    - DASHBOARD/SCREEN FOCUS: Use "NAV", "CarPlay", or "Wireless Phone Charger".
+    - ROOF VIEW: Use "Power Sunroof".
+    - INTERIOR/SEATS: Use "Heated & ventilated front seats" or "Heated Leather Steering Wheel".
+    - WHEELS: Use "__” Premium Wheels" (verify size on sticker).
+    - REAR VIEW: Use "Power liftage w/ kick sensor" or "Back-up Camera".
+    - EXTERIOR/SIDE: Use "Blind spot monitor", "Lane departure alert", or "Park asst".
+
+    STICKER VERIFICATION:
+    - Cross-reference visual clues with the provided Monroney Sticker to ensure the car actually has the feature.
+    - If the photo is a general shot, prioritize high-value brand features: "L- cert" or "Unlimited mile warranty till __".
+
+    MASTER LABELS (USE EXACT TEXT):
+    [${masterList}]
+
+    OUTPUT:
+    Return valid JSON only.
   `;
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-3-flash-preview',
-    contents: [
-      {
-        parts: [
-          { text: prompt },
-          {
-            inlineData: {
-              mimeType: 'image/jpeg',
-              data: base64Image.split(',')[1] || base64Image,
-            },
-          },
-        ],
+  const parts: any[] = [{ text: prompt }];
+  parts.push({
+    inlineData: {
+      mimeType: 'image/jpeg',
+      data: carBase64.split(',')[1] || carBase64,
+    },
+  });
+
+  if (monroneyData) {
+    parts.push({
+      inlineData: {
+        mimeType: monroneyData.mimeType,
+        data: monroneyData.data.split(',')[1] || monroneyData.data,
       },
-    ],
+    });
+  }
+
+  const response = await ai.models.generateContent({
+    model: 'gemini-3-pro-preview',
+    contents: { parts },
     config: {
       responseMimeType: 'application/json',
       responseSchema: {
@@ -56,39 +74,45 @@ export const analyzeCarImage = async (
           detectedFeatures: {
             type: Type.ARRAY,
             items: { type: Type.STRING },
-            description: "Exactly 2 to 3 feature labels from the master list."
-          },
-          isLCertified: {
-            type: Type.BOOLEAN,
-            description: "Determine if this vehicle appears to be or should be marketed as L/Certified based on the model context."
+            description: "1-2 unique, verified feature labels."
           },
           confidence: {
             type: Type.NUMBER,
-            description: "Confidence level."
+            description: "Detection confidence score."
           },
           reasoning: {
             type: Type.STRING,
-            description: "Why these features were chosen."
+            description: "Concise visual justification."
           }
         },
-        required: ["detectedFeatures", "isLCertified", "confidence", "reasoning"],
+        required: ["detectedFeatures", "confidence", "reasoning"],
       },
     },
   });
 
   try {
     const text = response.text;
-    if (!text) throw new Error("Empty response from AI");
-    const result = JSON.parse(text);
-    return result;
+    if (!text) throw new Error("Empty response from AI engine");
+    const parsed = JSON.parse(text);
+    
+    // Hard local filter to ensure zero repetition in the final array
+    parsed.detectedFeatures = parsed.detectedFeatures.filter(
+      (f: string) => !previouslyUsedFeatures.includes(f)
+    );
+    
+    // If filtered to zero, pull a fresh high-value feature from the master list
+    if (parsed.detectedFeatures.length === 0) {
+      const fallback = MASTER_FEATURES.find(f => !previouslyUsedFeatures.includes(f.label))?.label || "Premium package";
+      parsed.detectedFeatures = [fallback];
+    }
+
+    return parsed;
   } catch (error) {
-    console.error("Failed to parse AI response:", error);
-    // Fallback if parsing fails
+    console.warn("AI mapping failed, using fallback logic", error);
     return {
-      detectedFeatures: ["L-cert", "NAV", "Power Sunroof"],
-      isLCertified: true,
-      confidence: 0.5,
-      reasoning: "Analysis failed, using fallback generic features."
+      detectedFeatures: ["Premium package"],
+      confidence: 0,
+      reasoning: "Analysis engine fallback initiated."
     };
   }
 };

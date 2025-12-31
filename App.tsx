@@ -1,390 +1,446 @@
 
-import React, { useState, useRef } from 'react';
-import { Camera, Upload, RefreshCw, Download, Car, Sparkles, CheckCircle2, ChevronRight, Settings2, Image as ImageIcon, Plus } from 'lucide-react';
-import { analyzeCarImage } from './services/geminiService';
-import { BannerConfig, AnalysisResult } from './types';
+import React, { useState, useRef, useEffect } from 'react';
+import { Camera, RefreshCw, Download, Car, Sparkles, CheckCircle2, Settings2, Image as ImageIcon, Plus, FileText, ShieldCheck, Images, X, Edit3, Check } from 'lucide-react';
+import { analyzeSpecificCarPhoto } from './services/geminiService';
+import { BannerConfig, ImageAnalysisSet } from './types';
 import { MASTER_FEATURES } from './constants';
 import BannerCanvas, { BannerCanvasHandle } from './components/BannerCanvas';
 
+interface ImageFileRef {
+  id: string;
+  url: string;
+  file: File;
+}
+
 export default function App() {
-  const [image, setImage] = useState<string | null>(null);
+  const [imageRefs, setImageRefs] = useState<ImageFileRef[]>([]);
+  const [monroneyFile, setMonroneyFile] = useState<{ data: string; mimeType: string } | null>(null);
   const [brandingOverlay, setBrandingOverlay] = useState<string | null>(null);
-  const [lCertBadge, setLCertBadge] = useState<string | null>(null);
+  const [lCertifiedLogo, setLCertifiedLogo] = useState<string | null>(null);
   
-  const [carModel, setCarModel] = useState('2024 Lexus RX 350');
+  const [carModel, setCarModel] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null);
-  const [config, setConfig] = useState<BannerConfig | null>(null);
-  const [customFeature, setCustomFeature] = useState('');
+  const [isUploading, setIsUploading] = useState(false);
+  const [analysisProgress, setAnalysisProgress] = useState({ current: 0, total: 0 });
+  const [results, setResults] = useState<ImageAnalysisSet[]>([]);
+  const [selectedSetId, setSelectedSetId] = useState<string | null>(null);
+  const [customFeatureInput, setCustomFeatureInput] = useState('');
+  const [editingFeatureIndex, setEditingFeatureIndex] = useState<{ setId: string, index: number } | null>(null);
+  const [editValue, setEditValue] = useState('');
   
-  const canvasRef = useRef<BannerCanvasHandle>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const carInputRef = useRef<HTMLInputElement>(null);
+  const monroneyInputRef = useRef<HTMLInputElement>(null);
   const brandingInputRef = useRef<HTMLInputElement>(null);
   const lCertInputRef = useRef<HTMLInputElement>(null);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, setter: (val: string) => void) => {
-    const file = e.target.files?.[0];
-    if (file) {
+  const createdUrlsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    return () => {
+      createdUrlsRef.current.forEach(url => URL.revokeObjectURL(url));
+      createdUrlsRef.current.clear();
+    };
+  }, []);
+
+  const fileToBase64 = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onload = (event) => {
-        setter(event.target?.result as string);
-        if (setter === setImage) {
-          setAnalysisResult(null);
-          setConfig(null);
-        }
-      };
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = () => reject(new Error("File reading failed"));
       reader.readAsDataURL(file);
+    });
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, type: 'car' | 'monroney' | 'branding' | 'lcert') => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    setIsUploading(true);
+    try {
+      if (type === 'car') {
+        const fileList = Array.from(files);
+        const newRefs: ImageFileRef[] = fileList.map((file: File) => {
+          const url = URL.createObjectURL(file);
+          createdUrlsRef.current.add(url);
+          return {
+            id: Math.random().toString(36).substring(7),
+            url,
+            file
+          };
+        });
+        setImageRefs(prev => [...prev, ...newRefs]);
+        setResults([]);
+      } else if (type === 'monroney') {
+        const data = await fileToBase64(files[0]);
+        setMonroneyFile({ data, mimeType: files[0].type });
+      } else if (type === 'branding') {
+        const data = await fileToBase64(files[0]);
+        setBrandingOverlay(data);
+      } else if (type === 'lcert') {
+        const data = await fileToBase64(files[0]);
+        setLCertifiedLogo(data);
+      }
+    } catch (err) {
+      console.error("Upload error:", err);
+      alert("Error reading file. Please try again.");
+    } finally {
+      setIsUploading(false);
+      if (e.target) e.target.value = '';
     }
   };
 
+  const removeImage = (id: string) => {
+    setImageRefs(prev => {
+      const ref = prev.find(r => r.id === id);
+      if (ref) {
+        URL.revokeObjectURL(ref.url);
+        createdUrlsRef.current.delete(ref.url);
+      }
+      return prev.filter(r => r.id !== id);
+    });
+    setResults([]);
+  };
+
   const runAnalysis = async () => {
-    if (!image) return;
+    if (imageRefs.length === 0 || !brandingOverlay || !lCertifiedLogo || !monroneyFile) {
+        alert("Please ensure all requirements (Photos, Sticker, Footer, and Logo) are uploaded first.");
+        return;
+    }
+    
     setIsAnalyzing(true);
+    setResults([]); 
+    const imagesToProcess = imageRefs.slice(0, 30);
+    setAnalysisProgress({ current: 0, total: imagesToProcess.length });
+    
+    let allUsedFeatures: string[] = [];
+
     try {
-      const result = await analyzeCarImage(image, carModel);
-      setAnalysisResult(result);
-      
-      setConfig({
-        features: result.detectedFeatures.slice(0, 3),
-        carModel,
-        isLCertified: result.isLCertified,
-        warrantyYear: '2030',
-        wheelSize: '20',
-        brandingOverlay: brandingOverlay || undefined,
-        lCertBadge: lCertBadge || undefined
-      });
-    } catch (error) {
-      console.error(error);
-      alert("Analysis failed. Please try again.");
+      for (let i = 0; i < imagesToProcess.length; i++) {
+        setAnalysisProgress(prev => ({ ...prev, current: i + 1 }));
+        
+        const currentRef = imagesToProcess[i];
+        const base64 = await fileToBase64(currentRef.file);
+        
+        const analysis = await analyzeSpecificCarPhoto(
+          base64, 
+          monroneyFile, 
+          carModel || "Lexus", 
+          allUsedFeatures
+        );
+        
+        allUsedFeatures = [...allUsedFeatures, ...analysis.detectedFeatures];
+        
+        const config: BannerConfig = {
+          id: `banner-${currentRef.id}`,
+          imageSrc: currentRef.url,
+          features: analysis.detectedFeatures,
+          carModel: carModel || "Lexus",
+          warrantyYear: '2030',
+          wheelSize: '20',
+          brandingOverlay: brandingOverlay || '',
+          lCertifiedLogo: lCertifiedLogo || '',
+          showOverlays: i === 0 
+        };
+
+        const newSet: ImageAnalysisSet = {
+          id: `set-${currentRef.id}`,
+          originalImage: currentRef.url,
+          result: analysis,
+          config
+        };
+
+        setResults(prev => {
+          const updated = [...prev, newSet];
+          if (updated.length === 1) setSelectedSetId(newSet.id);
+          return updated;
+        });
+      }
+    } catch (error: any) {
+      console.error("Batch Analysis error:", error);
+      alert(`Analysis error: ${error.message}`);
     } finally {
       setIsAnalyzing(false);
     }
   };
 
-  // Sync assets to config if they change after initial analysis
-  React.useEffect(() => {
-    if (config) {
-      setConfig(prev => prev ? ({
-        ...prev,
-        brandingOverlay: brandingOverlay || undefined,
-        lCertBadge: lCertBadge || undefined
-      }) : null);
-    }
-  }, [brandingOverlay, lCertBadge]);
-
-  const toggleFeature = (featureLabel: string) => {
-    if (!config) return;
-    const isSelected = config.features.includes(featureLabel);
-    
-    let newFeatures;
-    if (isSelected) {
-      newFeatures = config.features.filter(f => f !== featureLabel);
-    } else {
-      newFeatures = [...config.features, featureLabel].slice(-3);
-    }
-    
-    setConfig({ ...config, features: newFeatures });
+  const toggleFeatureOnBanner = (setId: string, featureLabel: string) => {
+    setResults(prev => prev.map(item => {
+      if (item.id !== setId) return item;
+      const isSelected = item.config.features.includes(featureLabel);
+      const newFeatures = isSelected 
+        ? item.config.features.filter(f => f !== featureLabel)
+        : [...item.config.features, featureLabel].slice(-2);
+      return { ...item, config: { ...item.config, features: newFeatures } };
+    }));
   };
 
-  const addCustomFeature = () => {
-    if (!config || !customFeature.trim()) return;
-    const label = customFeature.trim();
-    if (!config.features.includes(label)) {
-      setConfig({
-        ...config,
-        features: [...config.features, label].slice(-3)
-      });
-    }
-    setCustomFeature('');
+  const startEditingFeature = (setId: string, index: number, currentValue: string) => {
+    setEditingFeatureIndex({ setId, index });
+    setEditValue(currentValue);
   };
+
+  const saveEditedFeature = () => {
+    if (!editingFeatureIndex) return;
+    setResults(prev => prev.map(item => {
+      if (item.id !== editingFeatureIndex.setId) return item;
+      const newFeatures = [...item.config.features];
+      newFeatures[editingFeatureIndex.index] = editValue;
+      return { ...item, config: { ...item.config, features: newFeatures } };
+    }));
+    setEditingFeatureIndex(null);
+  };
+
+  const handleCustomFeatureAdd = () => {
+    if (!customFeatureInput || !selectedSetId) return;
+    toggleFeatureOnBanner(selectedSetId, customFeatureInput);
+    setCustomFeatureInput('');
+  };
+
+  const isReadyForAnalysis = imageRefs.length > 0 && monroneyFile && brandingOverlay && lCertifiedLogo;
+  const currentSelectedSet = results.find(r => r.id === selectedSetId);
 
   return (
-    <div className="min-h-screen bg-neutral-50 flex flex-col text-neutral-900">
-      {/* Premium Header */}
+    <div className="min-h-screen bg-[#FDFDFD] flex flex-col text-neutral-900">
       <header className="bg-black text-white h-24 px-8 flex items-center justify-between sticky top-0 z-50 shadow-2xl">
-        <div className="flex items-center gap-5">
-          <div className="bg-red-600 w-14 h-14 rounded-full shadow-lg shadow-red-900/40 flex items-center justify-center">
-            {/* Reverted to old logo: Car icon */}
+        <div className="flex items-center gap-6">
+          <div className="bg-[#E60000] w-14 h-14 rounded-full shadow-lg shadow-red-900/40 flex items-center justify-center">
             <Car size={32} className="text-white" />
           </div>
-          <div>
-            <h1 className="font-black text-2xl tracking-tighter leading-none text-white uppercase">JOHNSON LEXUS OF DURHAM</h1>
-            <p className="text-[11px] text-neutral-400 font-bold tracking-[0.1em] uppercase mt-1.5">Automated Pre-Owned Listing</p>
+          <div className="flex flex-col">
+            <h1 className="font-black text-2xl tracking-[0.12em] leading-none text-white uppercase">JOHNSON LEXUS OF DURHAM</h1>
+            <p className="text-[10px] text-neutral-400 font-black tracking-[0.2em] uppercase mt-2">Automated Pre-Owned Vehicle Listing</p>
           </div>
-        </div>
-        <div className="hidden lg:flex items-center gap-8 text-xs font-bold uppercase tracking-widest text-neutral-400">
         </div>
       </header>
 
-      <main className="flex-1 max-w-7xl mx-auto w-full p-6 lg:p-12 grid grid-cols-1 lg:grid-cols-12 gap-12">
-        {/* Input Controls */}
-        <div className="lg:col-span-5 space-y-8">
-          <section className="bg-white rounded-3xl shadow-xl shadow-neutral-200/50 border border-neutral-100 p-8">
-            <h2 className="text-xl font-black mb-6 flex items-center gap-3">
-              <span className="flex items-center justify-center w-8 h-8 rounded-full bg-red-100 text-red-600 text-sm">1</span>
-              Configure Listing
+      <main className="flex-1 max-w-screen-2xl mx-auto w-full p-6 lg:p-12 grid grid-cols-1 lg:grid-cols-12 gap-12">
+        <div className="lg:col-span-4 space-y-8 h-fit lg:sticky lg:top-32">
+          <section className="bg-white rounded-[2.5rem] shadow-2xl border border-neutral-100 p-8 space-y-6">
+            <h2 className="text-xl font-black flex items-center gap-3">
+              <span className="flex items-center justify-center w-8 h-8 rounded-full bg-red-100 text-[#E60000] text-sm">1</span>
+              Upload Requirements
             </h2>
             
-            <div className="space-y-6">
+            <div className="space-y-4">
               <div>
-                <label className="block text-xs font-black text-neutral-400 uppercase tracking-widest mb-3">Vehicle Details</label>
+                <label className="block text-[10px] font-black text-neutral-400 uppercase tracking-widest mb-2">Vehicle Name</label>
                 <input 
                   type="text" 
                   value={carModel}
+                  placeholder="e.g. 2024 Lexus RX 350"
                   onChange={(e) => setCarModel(e.target.value)}
-                  placeholder="e.g. 2024 Lexus GX 550"
-                  className="w-full bg-neutral-50 border border-neutral-200 rounded-xl px-5 py-4 font-bold focus:ring-4 focus:ring-red-500/10 focus:border-red-500 outline-none transition-all placeholder:text-neutral-300"
+                  className="w-full bg-neutral-50 border border-neutral-200 rounded-2xl px-5 py-3.5 font-bold outline-none focus:ring-2 focus:ring-red-500/10"
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-black text-neutral-400 uppercase tracking-widest mb-3">Vehicle Photography</label>
-                <div 
-                  onClick={() => fileInputRef.current?.click()}
-                  className={`relative group border-2 border-dashed rounded-2xl p-6 transition-all cursor-pointer flex flex-col items-center justify-center gap-3 ${
-                    image ? 'border-green-500 bg-green-50/50' : 'border-neutral-200 hover:border-red-400 hover:bg-red-50/50'
-                  }`}
-                >
-                  {image ? (
-                    <div className="text-center">
-                      <CheckCircle2 size={24} className="text-green-600 mx-auto mb-2" />
-                      <p className="text-xs font-bold text-green-800">Car Photo Ready</p>
-                    </div>
-                  ) : (
-                    <>
-                      <Upload size={24} className="text-neutral-400 group-hover:text-red-500" />
-                      <p className="text-xs font-black text-neutral-700">Upload Car Photo</p>
-                    </>
-                  )}
-                  <input type="file" ref={fileInputRef} className="hidden" accept="image/*" onChange={(e) => handleFileChange(e, setImage)} />
+              <div className="grid grid-cols-2 gap-3">
+                <div onClick={() => monroneyInputRef.current?.click()} className={`border-2 border-dashed rounded-2xl p-4 cursor-pointer flex flex-col items-center justify-center gap-1 transition-all ${monroneyFile ? 'border-blue-500 bg-blue-50' : 'border-neutral-200 hover:border-blue-300'} ${isUploading ? 'opacity-50' : ''}`}>
+                  <FileText size={20} className={monroneyFile ? "text-blue-600" : "text-neutral-400"} />
+                  <p className="text-[9px] font-black uppercase mt-1 text-center">Window Sticker</p>
+                  <input type="file" ref={monroneyInputRef} className="hidden" accept="image/*,application/pdf" onChange={(e) => handleFileChange(e, 'monroney')} />
+                </div>
+                <div onClick={() => lCertInputRef.current?.click()} className={`border-2 border-dashed rounded-2xl p-4 cursor-pointer flex flex-col items-center justify-center gap-1 transition-all ${lCertifiedLogo ? 'border-amber-500 bg-amber-50' : 'border-neutral-200 hover:border-amber-300'} ${isUploading ? 'opacity-50' : ''}`}>
+                  <ShieldCheck size={20} className={lCertifiedLogo ? "text-amber-600" : "text-neutral-400"} />
+                  <p className="text-[9px] font-black uppercase mt-1 text-center">L/Certified Logo</p>
+                  <input type="file" ref={lCertInputRef} className="hidden" accept="image/*" onChange={(e) => handleFileChange(e, 'lcert')} />
+                </div>
+                <div onClick={() => brandingInputRef.current?.click()} className={`border-2 border-dashed rounded-2xl p-4 cursor-pointer flex flex-col items-center justify-center gap-1 transition-all ${brandingOverlay ? 'border-neutral-900 bg-neutral-50' : 'border-neutral-200 hover:border-neutral-400'} ${isUploading ? 'opacity-50' : ''}`}>
+                  <ImageIcon size={20} className={brandingOverlay ? "text-neutral-900" : "text-neutral-400"} />
+                  <p className="text-[9px] font-black uppercase mt-1 text-center">Lexus Footer</p>
+                  <input type="file" ref={brandingInputRef} className="hidden" accept="image/*" onChange={(e) => handleFileChange(e, 'branding')} />
+                </div>
+                <div onClick={() => carInputRef.current?.click()} className={`border-2 border-dashed rounded-2xl p-4 cursor-pointer flex flex-col items-center justify-center gap-1 border-red-200 bg-red-50/30 hover:bg-red-50`}>
+                  <Plus size={20} className="text-[#E60000]" />
+                  <p className="text-[9px] font-black uppercase mt-1 text-center">Add Photos</p>
+                  <input type="file" ref={carInputRef} className="hidden" accept="image/*" multiple onChange={(e) => handleFileChange(e, 'car')} />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-[10px] font-black text-neutral-400 uppercase tracking-widest mb-2">Branding Footer</label>
-                  <button 
-                    onClick={() => brandingInputRef.current?.click()}
-                    className={`w-full py-3 border-2 border-dashed rounded-xl flex flex-col items-center gap-1 transition-all ${brandingOverlay ? 'border-blue-400 bg-blue-50 text-blue-700' : 'border-neutral-200 text-neutral-400 hover:border-blue-200 hover:bg-blue-50/30'}`}
-                  >
-                    <ImageIcon size={18} />
-                    <span className="text-[10px] font-black uppercase">{brandingOverlay ? 'Replace' : 'Upload'}</span>
-                  </button>
-                  <input type="file" ref={brandingInputRef} className="hidden" accept="image/*" onChange={(e) => handleFileChange(e, setBrandingOverlay)} />
+              {imageRefs.length > 0 && (
+                <div className="grid grid-cols-5 gap-1.5 max-h-32 overflow-y-auto pr-1 border-t border-neutral-100 pt-3">
+                  {imageRefs.map((ref) => (
+                    <div key={ref.id} className="relative aspect-square rounded-lg overflow-hidden border group">
+                      <img src={ref.url} className="w-full h-full object-cover" />
+                      <button onClick={() => removeImage(ref.id)} className="absolute inset-0 bg-red-600/80 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"><X size={14} /></button>
+                    </div>
+                  ))}
                 </div>
-                <div>
-                  <label className="block text-[10px] font-black text-neutral-400 uppercase tracking-widest mb-2">L-Cert Badge</label>
-                  <button 
-                    onClick={() => lCertInputRef.current?.click()}
-                    className={`w-full py-3 border-2 border-dashed rounded-xl flex flex-col items-center gap-1 transition-all ${lCertBadge ? 'border-amber-400 bg-amber-50 text-amber-700' : 'border-neutral-200 text-neutral-400 hover:border-amber-200 hover:bg-amber-50/30'}`}
-                  >
-                    <ImageIcon size={18} />
-                    <span className="text-[10px] font-black uppercase">{lCertBadge ? 'Replace' : 'Upload'}</span>
-                  </button>
-                  <input type="file" ref={lCertInputRef} className="hidden" accept="image/*" onChange={(e) => handleFileChange(e, setLCertBadge)} />
-                </div>
-              </div>
+              )}
 
               <button
                 onClick={runAnalysis}
-                disabled={!image || isAnalyzing}
-                className={`w-full py-5 rounded-2xl font-black text-lg flex items-center justify-center gap-3 transition-all shadow-xl ${
-                  !image || isAnalyzing 
-                  ? 'bg-neutral-100 text-neutral-400 cursor-not-allowed' 
-                  : 'bg-red-600 text-white hover:bg-red-700 hover:shadow-red-600/30 active:scale-[0.98]'
-                }`}
+                disabled={!isReadyForAnalysis || isAnalyzing || isUploading}
+                className={`w-full py-5 rounded-2xl font-black text-base flex flex-col items-center justify-center transition-all ${!isReadyForAnalysis || isAnalyzing || isUploading ? 'bg-neutral-100 text-neutral-400' : 'bg-[#E60000] text-white hover:bg-red-700 shadow-xl active:scale-[0.98]'}`}
               >
                 {isAnalyzing ? (
-                  <><RefreshCw size={24} className="animate-spin" /> GENERATING...</>
+                  <>
+                    <RefreshCw size={24} className="animate-spin" />
+                    <span className="text-[10px] uppercase mt-2 font-black italic">Analyzing {analysisProgress.current} / {analysisProgress.total}</span>
+                  </>
+                ) : isUploading ? (
+                  <>
+                    <RefreshCw size={24} className="animate-spin" />
+                    <span className="text-[10px] uppercase mt-2 font-black italic">Processing...</span>
+                  </>
                 ) : (
-                  <><Sparkles size={24} /> GENERATE LISTING</>
+                  <><Sparkles size={24} className="mb-1" /> <span>GENERATE LISTINGS</span></>
                 )}
               </button>
             </div>
           </section>
 
-          {config && (
-            <section className="bg-white rounded-3xl shadow-xl shadow-neutral-200/50 border border-neutral-100 p-8 animate-in slide-in-from-bottom-6 duration-700">
-              <div className="flex items-center justify-between mb-8">
-                <h2 className="text-xl font-black flex items-center gap-3 text-neutral-900">
-                  <span className="flex items-center justify-center w-8 h-8 rounded-full bg-red-100 text-red-600 text-sm">2</span>
-                  Refine Features
-                </h2>
-                <div className="px-3 py-1 bg-neutral-100 rounded-full text-[10px] font-black text-neutral-500 uppercase">
-                  {config.features.length}/3 SELECTED
+          {results.length > 0 && (
+            <section className="bg-white rounded-[2.5rem] shadow-2xl border border-neutral-100 p-8 space-y-6 animate-in slide-in-from-left duration-300">
+              <h2 className="text-xl font-black flex items-center gap-3">
+                <span className="flex items-center justify-center w-8 h-8 rounded-full bg-blue-100 text-blue-600 text-sm">2</span>
+                Feature Control
+              </h2>
+              
+              <div className="space-y-4">
+                <div className="bg-neutral-50 rounded-2xl p-5 border border-neutral-100">
+                   <p className="text-[9px] font-black text-neutral-400 uppercase tracking-widest mb-3">Banner Headlines</p>
+                   <div className="space-y-2">
+                     {currentSelectedSet?.config.features.map((feat, idx) => (
+                       <div key={idx} className="flex items-center gap-2">
+                         {editingFeatureIndex?.setId === selectedSetId && editingFeatureIndex?.index === idx ? (
+                           <div className="flex-1 flex gap-1">
+                             <input 
+                               value={editValue}
+                               onChange={(e) => setEditValue(e.target.value)}
+                               className="flex-1 bg-white border border-blue-400 rounded-lg px-3 py-1.5 text-xs font-bold outline-none"
+                               autoFocus
+                               onKeyDown={(e) => e.key === 'Enter' && saveEditedFeature()}
+                             />
+                             <button onClick={saveEditedFeature} className="bg-blue-600 text-white p-1.5 rounded-lg"><Check size={16}/></button>
+                           </div>
+                         ) : (
+                           <>
+                             <div className="flex-1 bg-white px-4 py-2 rounded-xl text-xs font-black uppercase text-neutral-800 border border-neutral-100 shadow-sm flex items-center justify-between group overflow-hidden">
+                               <span className="truncate mr-2">{feat}</span>
+                               <button 
+                                 onClick={() => startEditingFeature(selectedSetId!, idx, feat)}
+                                 className="opacity-0 group-hover:opacity-100 text-blue-600 p-1 hover:bg-blue-50 rounded shrink-0"
+                               >
+                                 <Edit3 size={14} />
+                               </button>
+                             </div>
+                             <button onClick={() => toggleFeatureOnBanner(selectedSetId!, feat)} className="text-red-500 p-1.5 shrink-0"><X size={16} /></button>
+                           </>
+                         )}
+                       </div>
+                     ))}
+                   </div>
                 </div>
-              </div>
 
-              {/* Custom Feature Input */}
-              <div className="mb-6 group">
-                <label className="block text-[10px] font-black text-neutral-400 uppercase tracking-widest mb-2">Add Custom Feature</label>
                 <div className="flex gap-2">
                   <input 
                     type="text" 
-                    value={customFeature}
-                    onChange={(e) => setCustomFeature(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && addCustomFeature()}
-                    placeholder="Type custom feature..."
-                    className="flex-1 text-sm font-bold border border-neutral-200 bg-neutral-50 rounded-xl px-4 py-3 focus:bg-white focus:ring-4 focus:ring-red-500/10 focus:border-red-500 outline-none transition-all"
+                    placeholder="Quick add feature..."
+                    value={customFeatureInput}
+                    onChange={(e) => setCustomFeatureInput(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleCustomFeatureAdd()}
+                    className="flex-1 bg-neutral-50 border border-neutral-100 rounded-xl px-4 py-3 text-xs font-bold outline-none"
                   />
-                  <button 
-                    onClick={addCustomFeature}
-                    className="aspect-square bg-red-600 text-white rounded-xl flex items-center justify-center hover:bg-red-700 transition-colors shadow-lg shadow-red-600/20"
-                  >
-                    <Plus size={20} />
-                  </button>
+                  <button onClick={handleCustomFeatureAdd} className="bg-neutral-900 text-white p-3 rounded-xl hover:bg-black"><Plus size={18} /></button>
                 </div>
-              </div>
-              
-              <div className="grid grid-cols-1 gap-3 max-h-[280px] overflow-y-auto pr-3 custom-scrollbar">
-                {MASTER_FEATURES.map((feature) => {
-                  const isActive = config.features.includes(feature.label);
-                  return (
-                    <button
-                      key={feature.id}
-                      onClick={() => toggleFeature(feature.label)}
-                      className={`group flex items-center justify-between px-5 py-4 rounded-xl text-sm font-bold border transition-all ${
-                        isActive
-                          ? 'bg-red-600 border-red-600 text-white shadow-lg shadow-red-600/20'
-                          : 'bg-neutral-50 border-neutral-100 text-neutral-600 hover:border-red-200 hover:bg-white'
-                      }`}
-                    >
-                      <span className="truncate">{feature.label.replace('__', '...')}</span>
-                      {isActive ? <CheckCircle2 size={18} /> : <ChevronRight size={18} className="text-neutral-300 group-hover:text-red-300" />}
-                    </button>
-                  );
-                })}
-              </div>
 
-              <div className="mt-10 space-y-6 pt-8 border-t border-neutral-100">
-                 <div className="flex items-center justify-between p-4 bg-neutral-50 rounded-2xl">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 bg-white rounded-xl flex items-center justify-center shadow-sm">
-                        <CheckCircle2 size={20} className={config.isLCertified ? 'text-red-600' : 'text-neutral-300'} />
-                      </div>
-                      <span className="text-sm font-black text-neutral-700">L/Certified Program</span>
-                    </div>
-                    <button 
-                      onClick={() => setConfig({...config, isLCertified: !config.isLCertified})}
-                      className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors focus:outline-none ${config.isLCertified ? 'bg-red-600' : 'bg-neutral-300'}`}
-                    >
-                      <span className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform duration-300 ${config.isLCertified ? 'translate-x-6' : 'translate-x-1'}`} />
-                    </button>
-                 </div>
-
-                 {config.features.some(f => f.includes('warranty') || f.includes('Wheels')) && (
-                   <div className="grid grid-cols-2 gap-4">
-                     {config.features.some(f => f.includes('warranty')) && (
-                       <div className="space-y-2">
-                         <label className="text-[10px] font-black text-neutral-400 uppercase tracking-widest">Warranty Year</label>
-                         <input 
-                           type="text" 
-                           value={config.warrantyYear}
-                           onChange={(e) => setConfig({...config, warrantyYear: e.target.value})}
-                           className="w-full text-sm font-bold border border-neutral-200 bg-neutral-50 rounded-xl px-4 py-3"
-                         />
-                       </div>
-                     )}
-                     {config.features.some(f => f.includes('Wheels')) && (
-                       <div className="space-y-2">
-                         <label className="text-[10px] font-black text-neutral-400 uppercase tracking-widest">Wheel Size</label>
-                         <input 
-                           type="text" 
-                           value={config.wheelSize}
-                           onChange={(e) => setConfig({...config, wheelSize: e.target.value})}
-                           className="w-full text-sm font-bold border border-neutral-200 bg-neutral-50 rounded-xl px-4 py-3"
-                         />
-                       </div>
-                     )}
-                   </div>
-                 )}
+                <div className="grid grid-cols-1 gap-1.5 max-h-64 overflow-y-auto pr-2 custom-scrollbar border-t border-neutral-100 pt-4">
+                  {MASTER_FEATURES.map((f) => {
+                    const isSelected = currentSelectedSet?.config.features.includes(f.label);
+                    return (
+                      <button
+                        key={f.id}
+                        onClick={() => selectedSetId && toggleFeatureOnBanner(selectedSetId, f.label)}
+                        className={`text-left px-4 py-2.5 rounded-xl text-[10px] font-black uppercase transition-all border ${
+                          isSelected ? 'bg-blue-600 border-blue-600 text-white shadow-lg shadow-blue-200' : 'bg-neutral-50 border-neutral-100 text-neutral-500 hover:border-blue-200'
+                        }`}
+                      >
+                        {f.label.replace('__', '...')}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </section>
           )}
         </div>
 
-        {/* Output Preview */}
-        <div className="lg:col-span-7">
-          {config && image ? (
-            <div className="sticky top-28 space-y-8 animate-in fade-in duration-1000">
-              <div className="flex items-end justify-between">
+        <div className="lg:col-span-8">
+          {results.length > 0 ? (
+            <div className="space-y-12 animate-in fade-in duration-500">
+              <div className="flex items-end justify-between border-b border-neutral-200 pb-6">
                 <div>
-                  <h2 className="text-3xl font-black text-neutral-900 tracking-tighter">Final Asset</h2>
-                  <p className="text-neutral-400 text-sm font-medium mt-1">Branded with your uploaded marketing components.</p>
+                  <h2 className="text-3xl font-black uppercase tracking-tight">Final Images</h2>
+                  <p className="text-neutral-400 text-sm mt-1">Review and download the generated marketing assets.</p>
                 </div>
-                <div className="flex items-center gap-2 bg-red-50 text-red-600 px-4 py-2 rounded-xl text-xs font-black">
-                   <Settings2 size={14} /> READY FOR LISTING
+                <div className="flex gap-4">
+                   <div className="bg-green-50 text-green-700 px-5 py-2.5 rounded-2xl text-[10px] font-black uppercase border border-green-200 flex items-center gap-2">
+                      <CheckCircle2 size={16} /> Batch Ready
+                   </div>
                 </div>
               </div>
 
-              <BannerCanvas 
-                ref={canvasRef}
-                imageSrc={image}
-                config={config}
-              />
-
-              <div className="bg-neutral-900 p-8 rounded-[2rem] shadow-2xl relative overflow-hidden group">
-                <div className="absolute top-0 right-0 p-6 opacity-10 group-hover:opacity-20 transition-opacity">
-                  <Sparkles size={120} className="text-white" />
-                </div>
-                <div className="relative z-10 space-y-6">
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-full bg-red-600 flex items-center justify-center">
-                      <Sparkles size={16} className="text-white" />
-                    </div>
-                    <h4 className="font-black text-white uppercase tracking-widest text-sm">AI Optimization</h4>
-                  </div>
-                  <p className="text-neutral-400 text-sm leading-relaxed font-medium">
-                    {analysisResult?.reasoning || "Optimized features selected based on vehicle recognition and dealership preferences."}
-                  </p>
-                  <button
-                    onClick={() => canvasRef.current?.download()}
-                    className="w-full py-5 bg-white text-black rounded-2xl font-black text-xl flex items-center justify-center gap-3 hover:bg-neutral-100 transition-all shadow-xl active:scale-[0.98]"
+              <div className="space-y-12">
+                {results.map((item, idx) => (
+                  <div 
+                    key={item.id} 
+                    onClick={() => setSelectedSetId(item.id)}
+                    className={`bg-white rounded-[2.5rem] p-6 md:p-10 shadow-xl border-4 transition-all cursor-pointer relative ${
+                      selectedSetId === item.id ? 'border-blue-500 scale-[1.01]' : 'border-white hover:border-neutral-50'
+                    }`}
                   >
-                    <Download size={24} />
-                    EXPORT FINAL IMAGE
-                  </button>
-                </div>
+                    <div className="flex items-center justify-between mb-8">
+                      <div className="flex items-center gap-4">
+                        <span className={`w-9 h-9 rounded-xl flex items-center justify-center text-sm font-black italic ${selectedSetId === item.id ? 'bg-blue-600 text-white' : 'bg-neutral-900 text-white'}`}>#{idx + 1}</span>
+                        <h3 className="font-black text-lg uppercase tracking-tight">{idx === 0 ? 'Lead Asset' : `Detail Angle ${idx + 1}`}</h3>
+                      </div>
+                      <div className="flex gap-2 overflow-hidden">
+                        {item.config.features.map(f => (
+                          <span key={f} className="px-3.5 py-1.5 bg-red-50 text-[#E60000] text-[9px] font-black rounded-lg uppercase border border-red-100 truncate max-w-[150px]">{f}</span>
+                        ))}
+                      </div>
+                    </div>
+
+                    <BannerCanvas config={item.config} />
+
+                    <div className="mt-8 flex flex-col md:flex-row gap-6 items-center">
+                      <div className="flex-1 bg-neutral-50 p-4 rounded-2xl border border-neutral-100 flex items-start gap-3 w-full overflow-hidden text-left">
+                         <Sparkles className="text-blue-600 mt-1 shrink-0" size={16} />
+                         <div>
+                            <p className="text-[9px] font-black uppercase text-neutral-400 tracking-widest mb-1">AI Reasoning</p>
+                            <p className="text-[11px] text-neutral-600 leading-relaxed italic line-clamp-2">{item.result.reasoning}</p>
+                         </div>
+                      </div>
+                      <button 
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const link = document.createElement('a');
+                          link.download = `johnson-lexus-${idx + 1}.jpg`;
+                          link.href = item.config.imageSrc; 
+                          link.click();
+                        }}
+                        className="w-full md:w-auto bg-black text-white px-8 py-4 rounded-xl font-black uppercase text-xs hover:bg-neutral-800 transition-all flex items-center justify-center gap-2.5 shadow-lg shrink-0"
+                      >
+                        <Download size={18} /> Export Asset
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           ) : (
-            <div className="h-full min-h-[600px] flex flex-col items-center justify-center border-4 border-dashed border-neutral-200 rounded-[3rem] bg-neutral-50/50 p-12 text-center text-neutral-300 transition-all hover:bg-white hover:border-red-100">
-              <div className="w-32 h-32 bg-neutral-100 rounded-full flex items-center justify-center mb-8 shadow-inner">
-                <ImageIcon size={64} />
-              </div>
-              <h3 className="text-2xl font-black text-neutral-500 mb-3 text-neutral-900">No Image Generated</h3>
-              <p className="max-w-xs text-sm font-medium text-neutral-400">
-                Upload your car photo and branding assets to build the listing.
-              </p>
+            <div className="h-full min-h-[600px] flex flex-col items-center justify-center border-4 border-dashed border-neutral-100 rounded-[4rem] bg-neutral-50/20 p-12 text-center">
+              <div className="w-28 h-28 bg-white rounded-full shadow-lg flex items-center justify-center mb-8 text-neutral-200"><Images size={50} /></div>
+              <h3 className="text-2xl font-black text-neutral-900 uppercase tracking-tight">Service Idle</h3>
+              <p className="max-w-md text-sm font-medium text-neutral-400 mt-3 leading-relaxed">Provide the required files to generate images ready to be listed on pre-owned websites.</p>
             </div>
           )}
         </div>
       </main>
 
-      <footer className="py-10 px-8 flex flex-col items-center gap-4 text-neutral-400 text-xs font-bold uppercase tracking-[0.3em] border-t border-neutral-200">
-        <div className="flex items-center gap-2">
-          <div className="w-2 h-2 rounded-full bg-red-600 animate-pulse" />
-          SYSTEM OPERATIONAL
-        </div>
-        <div className="text-neutral-900 font-black tracking-widest">&copy; {new Date().getFullYear()} JOHNSON LEXUS OF DURHAM</div>
+      <footer className="py-12 flex flex-col items-center gap-2 text-neutral-400 text-[10px] font-black uppercase tracking-[0.4em] border-t border-neutral-100 mt-12 bg-white">
+        <div>JOHNSON LEXUS OF DURHAM</div>
       </footer>
-
-      <style>{`
-        .custom-scrollbar::-webkit-scrollbar {
-          width: 6px;
-        }
-        .custom-scrollbar::-webkit-scrollbar-track {
-          background: #f5f5f5;
-          border-radius: 10px;
-        }
-        .custom-scrollbar::-webkit-scrollbar-thumb {
-          background: #e5e5e5;
-          border-radius: 10px;
-        }
-        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-          background: #d4d4d4;
-        }
-      `}</style>
     </div>
   );
 }

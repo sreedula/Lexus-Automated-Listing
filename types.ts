@@ -6,18 +6,26 @@ export interface CarFeature {
 }
 
 export interface BannerConfig {
+  id: string;
+  imageSrc: string;
   features: string[];
   carModel: string;
-  isLCertified: boolean;
   warrantyYear?: string;
   wheelSize?: string;
-  brandingOverlay?: string; // Base64 string for the bottom branding image
-  lCertBadge?: string;      // Base64 string for the L-Certified badge image
+  brandingOverlay: string; // Mandatory base64 string
+  lCertifiedLogo: string;  // Mandatory base64 string
+  showOverlays: boolean;   // Only true for the first image
 }
 
 export interface AnalysisResult {
   detectedFeatures: string[];
-  isLCertified: boolean;
   confidence: number;
   reasoning: string;
+}
+
+export interface ImageAnalysisSet {
+  id: string;
+  originalImage: string;
+  result: AnalysisResult;
+  config: BannerConfig;
 }
