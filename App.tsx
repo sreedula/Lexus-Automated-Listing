@@ -1,6 +1,5 @@
-
 import React, { useState, useRef, useEffect } from 'react';
-import { Camera, RefreshCw, Download, Car, Sparkles, CheckCircle2, Settings2, Image as ImageIcon, Plus, FileText, ShieldCheck, Images, X, Edit3, Check } from 'lucide-react';
+import { Camera, RefreshCw, Download, Sparkles, CheckCircle2, Settings2, Image as ImageIcon, Plus, FileText, ShieldCheck, Images, X, Edit3, Check } from 'lucide-react';
 import { analyzeSpecificCarPhoto } from './services/geminiService';
 import { BannerConfig, ImageAnalysisSet } from './types';
 import { MASTER_FEATURES } from './constants';
@@ -203,9 +202,6 @@ export default function App() {
     <div className="min-h-screen bg-[#FDFDFD] flex flex-col text-neutral-900">
       <header className="bg-black text-white h-24 px-8 flex items-center justify-between sticky top-0 z-50 shadow-2xl">
         <div className="flex items-center gap-6">
-          <div className="bg-[#E60000] w-14 h-14 rounded-full shadow-lg shadow-red-900/40 flex items-center justify-center">
-            <Car size={32} className="text-white" />
-          </div>
           <div className="flex flex-col">
             <h1 className="font-black text-2xl tracking-[0.12em] leading-none text-white uppercase">JOHNSON LEXUS OF DURHAM</h1>
             <p className="text-[10px] text-neutral-400 font-black tracking-[0.2em] uppercase mt-2">Automated Pre-Owned Vehicle Listing</p>
@@ -217,7 +213,6 @@ export default function App() {
         <div className="lg:col-span-4 space-y-8 h-fit lg:sticky lg:top-32">
           <section className="bg-white rounded-[2.5rem] shadow-2xl border border-neutral-100 p-8 space-y-6">
             <h2 className="text-xl font-black flex items-center gap-3">
-              <span className="flex items-center justify-center w-8 h-8 rounded-full bg-red-100 text-[#E60000] text-sm">1</span>
               Upload Requirements
             </h2>
             
@@ -227,7 +222,7 @@ export default function App() {
                 <input 
                   type="text" 
                   value={carModel}
-                  placeholder="e.g. 2024 Lexus RX 350"
+                  placeholder=""
                   onChange={(e) => setCarModel(e.target.value)}
                   className="w-full bg-neutral-50 border border-neutral-200 rounded-2xl px-5 py-3.5 font-bold outline-none focus:ring-2 focus:ring-red-500/10"
                 />
@@ -283,7 +278,7 @@ export default function App() {
                     <span className="text-[10px] uppercase mt-2 font-black italic">Processing...</span>
                   </>
                 ) : (
-                  <><Sparkles size={24} className="mb-1" /> <span>GENERATE LISTINGS</span></>
+                  <><span>GENERATE LISTINGS</span></>
                 )}
               </button>
             </div>
